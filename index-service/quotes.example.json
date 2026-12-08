@@ -1,0 +1,8 @@
+{
+  "_comment": "Example format for the manual source. Copy to quotes.json and replace with real, verified quotes. pricePerHour is for the whole offer; gpusPerOffer divides it.",
+  "quotes": [
+    { "source": "provider-a", "gpu": "H100", "pricePerHour": 2.10, "gpusPerOffer": 1 },
+    { "source": "provider-b", "gpu": "H100", "pricePerHour": 17.20, "gpusPerOffer": 8 },
+    { "source": "provider-c", "gpu": "H100", "pricePerHour": 1.95, "gpusPerOffer": 1, "weight": 2 }
+  ]
+}

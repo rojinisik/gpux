@@ -1,0 +1,19 @@
+{
+  "name": "gpu-perps-web",
+  "private": true,
+  "version": "0.1.0",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "build": "mkdir -p public/vendor && cp node_modules/@solana/web3.js/lib/index.iife.min.js public/vendor/web3.js"
+  },
+  "dependencies": {
+    "@solana/spl-token": "0.4.15",
+    "@solana/web3.js": "1.99.0"
+  },
+  "overrides": {
+    "uuid": "9.0.1",
+    "rpc-websockets": "9.3.0"
+  }
+}

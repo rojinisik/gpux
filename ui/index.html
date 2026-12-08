@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPU Perps Test</title>
+<meta name="claude:search" content="Local test console for a perpetual futures market on GPU rental prices on Solana. Connect a wallet, publish a test index price, add liquidity, open long or short positions and liquidate unhealthy ones. A plain trading-terminal style page with panels and a transaction log.">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap">
+<style>
+/* VOICE work: a test console for the team, dense and exact
+   IDEA a trading terminal ticket: price slab on top, order ticket, positions blotter
+   PICTURE the live index price, large, on its yellow slab with long/short open interest bar
+   COLOUR white ground, ink, one yellow slab, long green, short red
+   TYPE Manrope throughout
+   LAYOUT laptop: status strip, then two columns (ticket | positions+LP), admin+keeper below, log last; phone: one column */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#eef1f4);--mute:light-dark(#5b6570,#9aa5b1);--line:light-dark(#e3e7eb,#2a3138);--card:light-dark(#f7f8f9,#161c22);--slab:#ffd84a;--slabInk:#101418;--long:light-dark(#0a7a4a,#3ccf8e);--short:light-dark(#c0262d,#ff6b70);--acc:light-dark(#1d4ed8,#7aa2ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Manrope,system-ui,-apple-system,Segoe UI,sans-serif;overflow-x:clip}
+h1{font-size:clamp(24px,3vw,34px);line-height:1.05;letter-spacing:-.02em;margin:0}
+h2{font-size:17px;margin:0 0 12px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.mute{color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{border-bottom:1px solid var(--line);padding:14px 0}
+header .wrap{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between}
+.conn{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute)}
+input,select,textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:40px}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button{font:inherit;font-weight:700;min-height:40px;padding:8px 14px;border-radius:8px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+button.long{background:var(--long);border-color:var(--long);color:#fff}
+button.short{background:var(--short);border-color:var(--short);color:#fff}
+button:disabled{opacity:.45;cursor:not-allowed}
+.wallet{font-size:13px}
+</style>
+<header>
+  <div class="wrap">
+    <div>
+      <h1>GPU Perps test konsolu</h1>
+      <div class="mute" id="subtitle">H100 GPU-saat fiyatı üzerine perp, yerel test arayüzü</div>
+    </div>
+    <div class="conn">
+      <label class="f">Ağ
+        <select id="rpcSel">
+          <option value="http://127.0.0.1:8899">Localnet</option>
+          <option value="https://api.devnet.solana.com">Devnet</option>
+          <option value="custom">Özel RPC</option>
+        </select>
+      </label>
+      <label class="f" id="rpcCustomWrap" hidden>RPC URL<input id="rpcCustom" placeholder="https://..."></label>
+      <label class="f">Piyasa<input id="symbol" value="H100-USD" size="10"></label>
+      <label class="f">Program ID<input id="programId" size="14"></label>
+      <div class="wallet">
+        <div id="walletInfo" class="mute">Cüzdan bağlı değil</div>
+        <div class="conn">
+          <button id="btnPhantom" class="ghost">Phantom bağla</button>
+          <button id="btnBurner" class="ghost">Test cüzdanı</button>
+          <button id="btnAirdrop" class="ghost" hidden>2 SOL airdrop</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<style>
+.status{background:var(--card);border-bottom:1px solid var(--line)}
+.status .wrap{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:20px;padding-block:18px;align-items:stretch}
+.slab{background:var(--slab);color:var(--slabInk);border-radius:10px;padding:14px 18px;min-width:240px}
+.slab .big{font-size:clamp(34px,5vw,48px);font-weight:800;letter-spacing:-.02em;line-height:1.05}
+.slab .sub{font-size:13px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:10px 18px;align-content:start}
+.stat .k{font-size:13px;color:var(--mute)}
+.stat .v{font-size:17px;font-weight:700}
+.oi{grid-column:1/-1}
+.oibar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--line)}
+.oibar span{display:block;height:100%}
+.empty{padding:18px;border:1px dashed var(--line);border-radius:10px}
+@media(max-width:600px){.status .wrap{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="status">
+  <div class="wrap">
+    <div class="slab">
+      <div class="sub">Endeks · USD / GPU-saat</div>
+      <div class="big num" id="idxPrice">–</div>
+      <div class="sub" id="idxMeta">Fiyat yok</div>
+    </div>
+    <div class="stats" id="stats">
+      <div class="empty mute" id="noMarket">Bağlanılıyor…</div>
+    </div>
+  </div>
+</section>
+
+<style>
+main .wrap{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);gap:20px;padding-block:20px}
+.card{border:1px solid var(--line);border-radius:10px;padding:16px;background:var(--bg)}
+.col{display:flex;flex-direction:column;gap:20px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px}
+.seg button{background:transparent;color:var(--ink);border-color:var(--line)}
+.seg button.on.l{background:var(--long);border-color:var(--long);color:#fff}
+.seg button.on.s{background:var(--short);border-color:var(--short);color:#fff}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.row>label{flex:1 1 9em}
+input[type=range]{width:100%;min-height:auto;padding:0;accent-color:var(--ink)}
+.kv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;margin:12px 0;font-size:14px}
+.kv div:nth-child(even){text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:right;padding:7px 6px;border-bottom:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
+th:first-child,td:first-child{text-align:left}
+th{font-size:13px;color:var(--mute);font-weight:600}
+.tag{font-weight:800}
+.tag.l{color:var(--long)}.tag.s{color:var(--short)}
+.pos{color:var(--long)}.neg{color:var(--short)}
+.hbar{width:70px;height:8px;border-radius:4px;background:var(--line);display:inline-block;vertical-align:middle;overflow:hidden}
+.hbar i{display:block;height:100%}
+td button{min-height:34px;padding:4px 10px;font-size:13px}
+td input{width:7em;min-height:34px;padding:4px 8px}
+@media(max-width:860px){main .wrap{grid-template-columns:minmax(0,1fr)}}
+.pcard{border:1px solid var(--line);border-left:4px solid var(--long);border-radius:8px;padding:12px;margin-bottom:12px}
+.pcard.s{border-left-color:var(--short)}
+.phead{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;margin-bottom:8px}
+.phead .tag{font-size:17px}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:8px 14px;font-size:14px}
+.pgrid .k{font-size:13px;color:var(--mute)}
+.pgrid .v{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pact{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+.pact input{width:8em}
+</style>
+<main>
+  <div class="wrap">
+    <div class="col">
+      <div class="card" id="ticket">
+        <h2>İşlem aç</h2>
+        <div class="seg"><button id="sideLong" class="on l">Long · fiyat artar</button><button id="sideShort" class="s">Short · fiyat düşer</button></div>
+        <div class="row">
+          <label class="f">Teminat (USDC)<input id="collateral" type="number" min="0" step="1" value="200" inputmode="decimal"></label>
+          <label class="f">Kaldıraç <span id="levLbl" class="num">3,00x</span><input id="lev" type="range" min="1" max="5" step="0.25" value="3"></label>
+        </div>
+        <div class="kv" id="preview"></div>
+        <button id="btnOpen" class="long" style="width:100%">Long aç</button>
+        <p class="note" id="ticketNote"></p>
+      </div>
+
+      <div class="card">
+        <h2>Likidite havuzu (LP)</h2>
+        <div class="kv" id="lpInfo"></div>
+        <div class="row">
+          <label class="f">Yatır (USDC)<input id="lpDeposit" type="number" min="0" value="10000"></label>
+          <button id="btnDeposit">Yatır</button>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <label class="f">Çek (LP token)<input id="lpWithdraw" type="number" min="0" value="0"></label>
+          <button id="btnWithdrawAll" class="ghost">Hepsi</button>
+          <button id="btnWithdraw">Çek</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="card">
+        <h2>Pozisyonlarım</h2>
+        <div id="myPos"></div>
+        <p class="note">K/Z ve funding anlık endeks fiyatıyla hesaplanır; kapanışta %0,08 kapanış ücreti ayrıca düşülür.</p>
+      </div>
+
+      <div class="card">
+        <h2>Keeper · tüm pozisyonlar</h2>
+        <div class="scroll"><table><thead><tr><th>Sahip</th><th>Yön</th><th>Büyüklük</th><th>Özsermaye</th><th>Gereken</th><th>Sağlık</th><th></th></tr></thead><tbody id="allPos"></tbody></table></div>
+        <div class="row" style="margin-top:10px"><button id="btnCrank" class="ghost">Funding güncelle</button></div>
+      </div>
+
+      <div class="card" id="adminCard">
+        <h2>Yönetim (test)</h2>
+        <div id="setup" hidden>
+          <p class="note" style="margin-top:0">Bu piyasa henüz yok. Kurulum, test USDC'si oluşturur ve bağlı cüzdanı yönetici, endeks yayıncısı ve USDC basıcısı yapar.</p>
+          <label class="f">Parametreler<textarea id="params" rows="8" style="width:100%;font-size:13px;font-family:ui-monospace,Menlo,monospace"></textarea></label>
+          <div class="row" style="margin-top:10px"><button id="btnInit">Piyasayı kur</button></div>
+        </div>
+        <div id="ops" hidden>
+          <div class="row">
+            <label class="f">Endeks fiyatı (USD)<input id="pubPrice" type="number" step="0.0001" value="2.10"></label>
+            <label class="f">Dağılım (bps)<input id="pubDisp" type="number" value="150"></label>
+            <label class="f">Kaynak<input id="pubSrc" type="number" value="4"></label>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <button class="ghost" data-step="-0.04">−%4</button><button class="ghost" data-step="-0.01">−%1</button>
+            <button class="ghost" data-step="0.01">+%1</button><button class="ghost" data-step="0.04">+%4</button>
+            <button id="btnPublish">Fiyat yayınla</button>
+          </div>
+          <p class="note">Program tek güncellemede en fazla ayarlanan adımı (varsayılan %5) kabul eder.</p>
+          <div class="row" style="margin-top:10px">
+            <label class="f">Test USDC bas<input id="mintAmt" type="number" value="10000"></label>
+            <label class="f">Alıcı (boş = ben)<input id="mintTo" placeholder="adres"></label>
+            <button id="btnMint">Bas</button>
+            <button id="btnPause" class="ghost">Durdur</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<style>
+.log{border-top:1px solid var(--line);padding-block:18px 40px}
+.log ol{list-style:none;padding:0;margin:0;font-size:13px}
+.log li{padding:6px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.log li.err{color:var(--short)}
+.log li.ok{color:var(--long)}
+.log a{color:var(--acc)}
+</style>
+<section class="log">
+  <div class="wrap">
+    <h2>İşlem günlüğü</h2>
+    <ol id="log"><li class="mute">Henüz işlem yok.</li></ol>
+  </div>
+</section>
+
+<script src="/vendor/web3.js"></script>
+<script src="/codec.js"></script>
+<script src="/perpmath.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

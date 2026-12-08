@@ -1,0 +1,15 @@
+target/
+node_modules/
+.anchor/
+test-ledger/
+.env
+index-service/.state.json
+index-service/quotes.json
+index-service/http-sources.json
+*.log
+devnet-market.txt
+.demo-bots.json
+
+*-keypair.json
+service*.json
+.vercel/

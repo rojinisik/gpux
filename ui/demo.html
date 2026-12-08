@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPU Perps Demo</title>
+<meta name="claude:search" content="Interactive simulator of a perpetual futures market on the hourly rental price of an H100 GPU. Open long or short positions with leverage, add liquidity to the pool, watch funding and liquidations as the index moves. A trading-terminal style page with a yellow price slab, order ticket, positions and a keeper table.">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap">
+<style>
+/* VOICE work: a test console for the team, dense and exact
+   IDEA a trading terminal ticket: price slab on top, order ticket, positions blotter
+   PICTURE the live index price on its yellow slab with a sparkline and long/short open interest bar
+   COLOUR white ground, ink, one yellow slab, long green, short red
+   TYPE Manrope throughout
+   LAYOUT laptop: status strip, then two columns (ticket+LP | positions, keeper, admin), log last; phone: one column */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#eef1f4);--mute:light-dark(#5b6570,#9aa5b1);--line:light-dark(#e3e7eb,#2a3138);--card:light-dark(#f7f8f9,#161c22);--slab:#ffd84a;--slabInk:#101418;--long:light-dark(#0a7a4a,#3ccf8e);--short:light-dark(#c0262d,#ff6b70);--acc:light-dark(#1d4ed8,#7aa2ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Manrope,system-ui,-apple-system,Segoe UI,sans-serif;overflow-x:clip}
+h1{font-size:clamp(24px,3vw,34px);line-height:1.05;letter-spacing:-.02em;margin:0}
+h2{font-size:17px;margin:0 0 12px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.mute{color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{border-bottom:1px solid var(--line);padding:14px 0}
+header .wrap{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between}
+.conn{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.badge{display:inline-block;font-size:13px;font-weight:700;padding:3px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line)}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute)}
+input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:40px}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button{font:inherit;font-weight:700;min-height:40px;padding:8px 14px;border-radius:8px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+button.long{background:var(--long);border-color:var(--long);color:#fff}
+button.short{background:var(--short);border-color:var(--short);color:#fff}
+button:disabled{opacity:.45;cursor:not-allowed}
+</style>
+<header>
+  <div class="wrap">
+    <div>
+      <h1>GPU Perps</h1>
+      <div class="mute">H100 GPU-saat fiyatı üzerine perp · <span class="badge">Simülasyon: program kuralları tarayıcıda çalışıyor, zincire bağlı değil</span></div>
+    </div>
+    <div class="conn">
+      <div><div class="mute" style="font-size:13px">Cüzdanım</div><div class="num" style="font-weight:800" id="myBal">–</div></div>
+      <button class="ghost" id="btnFaucet">+10.000 test USDC</button>
+      <button class="ghost" id="btnWarp">Zamanı 1 saat ileri sar</button>
+      <button class="ghost" id="btnReset">Sıfırla</button>
+    </div>
+  </div>
+</header>
+
+<style>
+.status{background:var(--card);border-bottom:1px solid var(--line)}
+.status .wrap{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:20px;padding-block:18px;align-items:stretch}
+.slab{background:var(--slab);color:var(--slabInk);border-radius:10px;padding:14px 18px;min-width:260px;display:flex;flex-direction:column;gap:4px}
+.slab .big{font-size:clamp(34px,5vw,48px);font-weight:800;letter-spacing:-.02em;line-height:1.05}
+.slab .sub{font-size:13px}
+.slab svg{width:100%;height:46px;display:block}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:10px 18px;align-content:start}
+.stat .k{font-size:13px;color:var(--mute)}
+.stat .v{font-size:17px;font-weight:700}
+.oi{grid-column:1/-1}
+.oibar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--line)}
+.oibar span{display:block;height:100%;transition:width .4s}
+.oilbl{display:flex;justify-content:space-between;font-size:13px;margin-top:4px}
+@media(max-width:600px){.status .wrap{grid-template-columns:minmax(0,1fr)}.slab{min-width:0}}
+</style>
+<section class="status">
+  <div class="wrap">
+    <div class="slab">
+      <div class="sub">Endeks · USD / GPU-saat</div>
+      <div class="big num" id="idxPrice">–</div>
+      <svg id="spark" viewBox="0 0 200 46" preserveAspectRatio="none" aria-label="Son fiyatlar"></svg>
+      <div class="sub" id="idxMeta"></div>
+    </div>
+    <div class="stats" id="stats"></div>
+  </div>
+</section>
+
+<style>
+main .wrap{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);gap:20px;padding-block:20px}
+.card{border:1px solid var(--line);border-radius:10px;padding:16px;background:var(--bg)}
+.col{display:flex;flex-direction:column;gap:20px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px}
+.seg button{background:transparent;color:var(--ink);border-color:var(--line)}
+.seg button.on.l{background:var(--long);border-color:var(--long);color:#fff}
+.seg button.on.s{background:var(--short);border-color:var(--short);color:#fff}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.row>label{flex:1 1 9em}
+input[type=range]{width:100%;min-height:auto;padding:0;accent-color:var(--ink)}
+.kv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;margin:12px 0;font-size:14px}
+.kv div:nth-child(even){text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:right;padding:7px 6px;border-bottom:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
+th:first-child,td:first-child{text-align:left}
+th{font-size:13px;color:var(--mute);font-weight:600}
+.tag{font-weight:800}
+.tag.l{color:var(--long)}.tag.s{color:var(--short)}
+.pos{color:var(--long)}.neg{color:var(--short)}
+.hbar{width:64px;height:8px;border-radius:4px;background:var(--line);display:inline-block;vertical-align:middle;overflow:hidden}
+.hbar i{display:block;height:100%}
+td button{min-height:34px;padding:4px 10px;font-size:13px}
+.pcard{border:1px solid var(--line);border-left:4px solid var(--long);border-radius:8px;padding:12px;margin-bottom:12px}
+.pcard.s{border-left-color:var(--short)}
+.phead{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;margin-bottom:8px}
+.phead .tag{font-size:17px}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:8px 14px;font-size:14px}
+.pgrid .k{font-size:13px;color:var(--mute)}
+.pgrid .v{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pact{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+.pact input{width:8em}
+.switch{display:flex;align-items:center;gap:8px;font-weight:700}
+.switch input{width:20px;height:20px;min-height:auto}
+@media(max-width:860px){main .wrap{grid-template-columns:minmax(0,1fr)}}
+</style>
+<main>
+  <div class="wrap">
+    <div class="col">
+      <div class="card">
+        <h2>İşlem aç</h2>
+        <div class="seg"><button id="sideLong" class="on l">Long · fiyat artar</button><button id="sideShort" class="s">Short · fiyat düşer</button></div>
+        <div class="row">
+          <label class="f">Teminat (USDC)<input id="collateral" type="number" min="0" step="1" value="200" inputmode="decimal"></label>
+          <label class="f">Kaldıraç <span id="levLbl" class="num">3,00x</span><input id="lev" type="range" min="1" max="5" step="0.25" value="3"></label>
+        </div>
+        <div class="kv" id="preview"></div>
+        <button id="btnOpen" class="long" style="width:100%">Long aç</button>
+        <p class="note" id="ticketNote"></p>
+      </div>
+
+      <div class="card">
+        <h2>Likidite havuzu (LP)</h2>
+        <div class="kv" id="lpInfo"></div>
+        <div class="row">
+          <label class="f">Yatır (USDC)<input id="lpDeposit" type="number" min="0" value="1000"></label>
+          <button id="btnDeposit">Yatır</button>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <label class="f">Çek (LP token)<input id="lpWithdraw" type="number" min="0" value="0"></label>
+          <button id="btnWithdrawAll" class="ghost">Hepsi</button>
+          <button id="btnWithdraw">Çek</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="card">
+        <h2>Pozisyonlarım</h2>
+        <div id="myPos"></div>
+        <p class="note">K/Z ve funding anlık endeksle hesaplanır; kapanışta %0,08 kapanış ücreti ayrıca düşülür.</p>
+      </div>
+
+      <div class="card">
+        <h2>Keeper · tüm pozisyonlar</h2>
+        <div class="scroll"><table><thead><tr><th>Sahip</th><th>Yön</th><th>Büyüklük</th><th>Özsermaye</th><th>Gereken</th><th>Sağlık</th><th></th></tr></thead><tbody id="allPos"></tbody></table></div>
+        <div class="row" style="margin-top:10px">
+          <button id="btnCrank" class="ghost">Funding güncelle</button>
+          <button id="btnBot" class="ghost">Bot pozisyon açsın</button>
+        </div>
+        <p class="note">Likidasyon ödülü (pozisyonun %1'i) senin cüzdanına gelir.</p>
+      </div>
+
+      <div class="card">
+        <h2>Endeks yayıncısı</h2>
+        <div class="row">
+          <label class="switch"><input type="checkbox" id="auto" checked> Otomatik fiyat (5 sağlayıcı, 3 sn)</label>
+          <button class="ghost" id="btnShockUp">GPU kıtlığı +%8</button>
+          <button class="ghost" id="btnShockDown">Yeni çipler −%8</button>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <label class="f">Elle fiyat (USD)<input id="pubPrice" type="number" step="0.0001"></label>
+          <label class="f">Dağılım (bps)<input id="pubDisp" type="number" value="150"></label>
+          <label class="f">Kaynak<input id="pubSrc" type="number" value="4"></label>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="ghost" data-step="-0.04">−%4</button><button class="ghost" data-step="-0.01">−%1</button>
+          <button class="ghost" data-step="0.01">+%1</button><button class="ghost" data-step="0.04">+%4</button>
+          <button id="btnPublish">Fiyat yayınla</button>
+          <button id="btnPause" class="ghost">Durdur</button>
+        </div>
+        <p class="note">Şoklar yavaş yansır: endeks 5 sağlayıcının medyanını yumuşatır ve tek adımda en fazla %2 değişir. Program tarafı tek güncellemede en fazla %5'i kabul eder.</p>
+      </div>
+    </div>
+  </div>
+</main>
+
+<style>
+.log{border-top:1px solid var(--line);padding-block:18px 40px}
+.log ol{list-style:none;padding:0;margin:0;font-size:13px;max-height:320px;overflow:auto}
+.log li{padding:6px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.log li.err{color:var(--short)}
+.log li.ok{color:var(--long)}
+</style>
+<section class="log">
+  <div class="wrap">
+    <h2>İşlem günlüğü</h2>
+    <ol id="log"></ol>
+  </div>
+</section>
+
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const U = 1000000n, BPS = 10000n, FS = 1000000000000n, SK = 1000000n;
+const ME = "Sen";
+
+// ===== engine: same rules and numbers as programs/gpu-perps =====
+const PARAMS = { max_leverage_x100: 500, maintenance_margin_bps: 600, open_fee_bps: 8, close_fee_bps: 8, liquidation_fee_bps: 100, funding_k_bps_per_hour: 1, max_oi_per_side_bps: 5000, max_staleness_secs: 1800, min_sources: 2, max_dispersion_bps: 1500, max_index_step_bps: 500, min_collateral: 5n * U };
+class PerpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
+const req = (c, code, msg) => { if (!c) throw new PerpError(code, msg); };
+const notionalAt = (u, p) => (u * p) / U;
+const fee = (n, b) => (n * BigInt(b)) / BPS;
+const skew = (L, S) => (L + S === 0n ? 0n : ((L - S) * SK) / (L + S));
+
+let warp = 0;
+const now = () => BigInt(Math.floor(Date.now() / 1000) + warp);
+let M; // market state
+
+function fresh() {
+  M = {
+    p: { ...PARAMS }, paused: false,
+    long_units: 0n, long_notional: 0n, short_units: 0n, short_notional: 0n, lfw: 0n, sfw: 0n,
+    cumL: 0n, cumS: 0n, lastF: now(), totalColl: 0n, vault: 0n, lpSupply: 0n,
+    idx: { price: 0n, disp: 0, n: 0, ts: 0n }, wallets: {}, lp: {}, pos: {}, hist: [],
+  };
+}
+const wal = (o) => (M.wallets[o] ??= 0n);
+function accrue(t) {
+  const dt = t - M.lastF; if (dt <= 0n) return;
+  const rate = (BigInt(M.p.funding_k_bps_per_hour) * skew(M.long_notional, M.short_notional) * 100n) / 3600n;
+  M.cumL += rate * dt; M.cumS -= rate * dt; M.lastF = t;
+}
+function freshPrice(t) {
+  req(M.idx.price > 0n, "NoPrice", "Henüz fiyat yok");
+  req(t - M.idx.ts <= BigInt(M.p.max_staleness_secs), "StalePrice", "Fiyat bayat");
+  return M.idx.price;
+}
+function poolValue(price) {
+  const pnl = notionalAt(M.long_units, price) - M.long_notional + (M.short_notional - notionalAt(M.short_units, price));
+  const fl = (M.long_notional * M.cumL - M.lfw) / FS, fs = (M.short_notional * M.cumS - M.sfw) / FS;
+  const v = M.vault - M.totalColl - pnl + fl + fs;
+  return v > 0n ? v : 0n;
+}
+const poolPrice = (t) => (Object.keys(M.pos).length === 0 ? M.idx.price : freshPrice(t));
+function settle(pos, price) {
+  const nNow = notionalAt(pos.units, price);
+  const pnl = pos.side === 0 ? nNow - pos.entry : pos.entry - nNow;
+  const cum = pos.side === 0 ? M.cumL : M.cumS;
+  const funding = (pos.entry * (cum - pos.snap)) / FS;
+  return { nNow, pnl, funding, equity: pos.coll + pnl - funding };
+}
+function oi(side, units, notional, snap, sign) {
+  if (side === 0) { M.long_units += sign * units; M.long_notional += sign * notional; M.lfw += sign * notional * snap; }
+  else { M.short_units += sign * units; M.short_notional += sign * notional; M.sfw += sign * notional * snap; }
+}
+const E = {
+  updateIndex(price, disp, n) {
+    req(price > 0n, "InvalidPrice", "Fiyat pozitif olmalı");
+    const t = now();
+    const prevFresh = M.idx.price > 0n && t - M.idx.ts <= BigInt(M.p.max_staleness_secs);
+    if (prevFresh) {
+      const d = price > M.idx.price ? price - M.idx.price : M.idx.price - price;
+      req((d * BPS) / M.idx.price <= BigInt(M.p.max_index_step_bps), "IndexStepTooLarge", "Tek güncellemede çok büyük sıçrama");
+    }
+    M.idx = { price, disp, n, ts: t };
+    M.hist.push(Number(price) / 1e6); if (M.hist.length > 60) M.hist.shift();
+  },
+  deposit(o, amt) {
+    req(amt > 0n, "ZeroAmount", "Miktar sıfır"); req(!M.paused, "Paused", "Piyasa durduruldu");
+    req(wal(o) >= amt, "InsufficientFunds", "USDC bakiyesi yetersiz");
+    const t = now(); accrue(t);
+    const pv = poolValue(poolPrice(t));
+    const sh = M.lpSupply === 0n || pv === 0n ? amt : (amt * M.lpSupply) / pv;
+    req(sh > 0n, "ZeroAmount", "Pay sıfır");
+    M.wallets[o] -= amt; M.vault += amt; M.lp[o] = (M.lp[o] ?? 0n) + sh; M.lpSupply += sh;
+    return sh;
+  },
+  withdraw(o, sh) {
+    req(sh > 0n && (M.lp[o] ?? 0n) >= sh, "ZeroAmount", "LP bakiyesi yetersiz");
+    const t = now(); accrue(t);
+    const pv = poolValue(poolPrice(t));
+    const amt = (sh * pv) / M.lpSupply;
+    const rem = pv - amt;
+    const largest = M.long_notional > M.short_notional ? M.long_notional : M.short_notional;
+    req(rem >= (largest * BPS) / BigInt(M.p.max_oi_per_side_bps), "InsufficientPoolLiquidity", "Havuz açık pozisyonları karşılayamaz hâle gelir");
+    req(amt <= M.vault - M.totalColl, "InsufficientPoolLiquidity", "Kasada yeterli serbest USDC yok");
+    M.lp[o] -= sh; M.lpSupply -= sh; M.vault -= amt; M.wallets[o] = wal(o) + amt;
+    return amt;
+  },
+  open(o, side, coll, levX100) {
+    const key = o + ":" + side;
+    req(!M.pos[key], "AccountInUse", "Bu yönde zaten pozisyonun var");
+    req(!M.paused, "Paused", "Piyasa durduruldu");
+    req(coll >= M.p.min_collateral, "CollateralTooSmall", "Teminat en az 5 USDC");
+    req(levX100 >= 100 && levX100 <= M.p.max_leverage_x100, "InvalidLeverage", "Kaldıraç aralık dışında");
+    req(wal(o) >= coll, "InsufficientFunds", "USDC bakiyesi yetersiz");
+    const t = now(); accrue(t);
+    const price = freshPrice(t);
+    req(M.idx.n >= M.p.min_sources, "NotEnoughSources", "Yetersiz kaynak");
+    req(M.idx.disp <= M.p.max_dispersion_bps, "DispersionTooHigh", "Kaynaklar arası dağılım çok yüksek");
+    const notional = (coll * BigInt(levX100)) / 100n;
+    const f = fee(notional, M.p.open_fee_bps);
+    const net = coll - f;
+    const units = (notional * U) / price;
+    const cap = (poolValue(price) * BigInt(M.p.max_oi_per_side_bps)) / BPS;
+    req((side === 0 ? M.long_notional : M.short_notional) + notional <= cap, "OpenInterestCap", "Bu yön için havuz limiti doldu");
+    req(net > fee(notionalAt(units, price), M.p.maintenance_margin_bps), "PositionUnhealthy", "Pozisyon açılır açılmaz likide olur");
+    M.wallets[o] -= coll; M.vault += coll; M.totalColl += net;
+    const snap = side === 0 ? M.cumL : M.cumS;
+    oi(side, units, notional, snap, 1n);
+    M.pos[key] = { owner: o, side, units, entry: notional, entryPrice: price, coll: net, snap, at: t };
+    return { notional, fee: f };
+  },
+  addColl(o, side, amt) {
+    const pos = M.pos[o + ":" + side]; req(pos, "AccountNotInitialized", "Pozisyon yok");
+    req(amt > 0n && wal(o) >= amt, "InsufficientFunds", "USDC bakiyesi yetersiz");
+    M.wallets[o] -= amt; M.vault += amt; pos.coll += amt; M.totalColl += amt;
+  },
+  close(o, side) {
+    const key = o + ":" + side, pos = M.pos[key]; req(pos, "AccountNotInitialized", "Pozisyon yok");
+    const t = now(); accrue(t);
+    const price = freshPrice(t);
+    const s = settle(pos, price);
+    const cf = fee(s.nNow, M.p.close_fee_bps);
+    let pay = s.equity - cf; if (pay < 0n) pay = 0n;
+    oi(side, pos.units, pos.entry, pos.snap, -1n);
+    M.totalColl -= pos.coll; delete M.pos[key];
+    M.vault -= pay; M.wallets[o] = wal(o) + pay;
+    return { ...s, cf, pay };
+  },
+  crank() { accrue(now()); },
+  liquidate(liq, key) {
+    const pos = M.pos[key]; req(pos, "AccountNotInitialized", "Pozisyon yok");
+    const t = now(); accrue(t);
+    const price = freshPrice(t);
+    const s = settle(pos, price);
+    const mm = fee(s.nNow, M.p.maintenance_margin_bps);
+    req(s.equity < mm, "PositionHealthy", "Pozisyon sağlıklı");
+    const maxR = fee(s.nNow, M.p.liquidation_fee_bps);
+    const eq = s.equity > 0n ? s.equity : 0n;
+    const reward = eq < maxR ? eq : maxR;
+    oi(pos.side, pos.units, pos.entry, pos.snap, -1n);
+    M.totalColl -= pos.coll; delete M.pos[key];
+    M.vault -= reward; M.wallets[liq] = wal(liq) + reward;
+    return { ...s, reward };
+  },
+};
+function health(pos, price) {
+  const s = settle(pos, price);
+  const mm = fee(s.nNow, M.p.maintenance_margin_bps);
+  return { ...s, mm, ratio: mm === 0n ? Infinity : Number(s.equity) / Number(mm), liq: s.equity < mm };
+}
+function liqPrice(side, units, entry, coll) {
+  const m = BigInt(M.p.maintenance_margin_bps);
+  if (side === 0) { const n = (entry - coll) * U * BPS; return n <= 0n ? 0n : n / (units * (BPS - m)); }
+  return ((coll + entry) * U * BPS) / (units * (BPS + m));
+}
+
+// ===== simulated index service: 5 providers -> MAD filter -> median -> smoothing -> 2% step cap =====
+const SIM = { truth: 2.1, prem: [-0.04, -0.015, 0, 0.02, 0.05], value: undefined };
+const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+function simTick() {
+  SIM.truth = Math.max(0.3, SIM.truth * (1 + 0.006 * gauss()) + 0.03 * (2.1 - SIM.truth));
+  let q = SIM.prem.map((p) => SIM.truth * (1 + p + 0.01 * gauss()));
+  if (Math.random() < 0.08) q[Math.floor(Math.random() * 5)] *= 2.5; // a bad quote now and then
+  const med = median(q), mad = median(q.map((x) => Math.abs(x - med))) || 1e-9;
+  const kept = q.filter((x) => Math.abs(x - med) <= 3 * 1.4826 * mad);
+  const raw = median(kept);
+  const prev = SIM.value ?? raw;
+  let v = prev + 0.35 * (raw - prev);
+  v = Math.min(prev * 1.02, Math.max(prev * 0.98, v));
+  SIM.value = v;
+  const s = [...kept].sort((a, b) => a - b);
+  const qt = (p) => { const i = (s.length - 1) * p, lo = Math.floor(i); return s[lo] + (s[Math.ceil(i)] - s[lo]) * (i - lo); };
+  const disp = Math.round(((qt(0.75) - qt(0.25)) / median(kept)) * 10000);
+  return { price: BigInt(Math.round(v * 1e6)), disp, n: kept.length, dropped: q.length - kept.length };
+}
+
+// ===== UI =====
+const num = (b, d = 2) => (Number(b) / 1e6).toLocaleString("tr-TR", { minimumFractionDigits: d, maximumFractionDigits: d });
+const usd = (b) => num(b) + " $";
+const sUsd = (b) => (b > 0n ? "+" : b < 0n ? "−" : "") + num(b < 0n ? -b : b) + " $";
+const price = (b) => num(b, 4) + " $";
+const pct = (x, d = 2) => (x * 100).toLocaleString("tr-TR", { minimumFractionDigits: d, maximumFractionDigits: d }) + "%";
+const toE6 = (v) => { const x = Number(String(v).replace(",", ".")); if (!Number.isFinite(x) || x < 0) throw new PerpError("Input", "Geçersiz miktar"); return BigInt(Math.round(x * 1e6)); };
+let side = 0;
+
+function log(kind, text) {
+  const li = document.createElement("li");
+  li.className = kind;
+  li.textContent = `${new Date().toLocaleTimeString("tr-TR")}  ${text}`;
+  $("log").prepend(li);
+  while ($("log").children.length > 80) $("log").lastChild.remove();
+}
+function act(label, fn) {
+  try { const r = fn(); if (label) log("ok", typeof label === "function" ? label(r) : label); }
+  catch (e) { log("err", e instanceof PerpError ? `${e.code}: ${e.message}` : String(e)); }
+  render();
+}
+
+function healthBar(r) {
+  const w = Math.max(0, Math.min(100, ((r - 1) / 3) * 100));
+  const c = r < 1 ? "var(--short)" : r < 1.5 ? "#e0a100" : "var(--long)";
+  return `<span class="hbar"><i style="width:${w}%;background:${c}"></i></span> ${r === Infinity ? "∞" : r.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) + "x"}`;
+}
+
+function render() {
+  const t = now(), p = M.idx.price;
+  const age = Number(t - M.idx.ts), stale = p > 0n && age > M.p.max_staleness_secs;
+  accrueView();
+  $("myBal").textContent = usd(wal(ME));
+  $("idxPrice").textContent = p ? num(p, 4) + " $" : "–";
+  $("idxMeta").textContent = p ? `${M.idx.n} kaynak · dağılım ${M.idx.disp} bps · ${age} sn önce${stale ? " · BAYAT" : ""}` : "Fiyat yok";
+  const h = M.hist;
+  if (h.length > 1) {
+    const lo = Math.min(...h), hi = Math.max(...h), r = hi - lo || 1;
+    const pts = h.map((v, i) => `${(i / (h.length - 1)) * 200},${42 - ((v - lo) / r) * 38}`).join(" ");
+    $("spark").innerHTML = `<polyline points="${pts}" fill="none" stroke="#101418" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+  }
+  const pool = p ? poolValue(p) : M.vault - M.totalColl;
+  const L = M.long_notional, S = M.short_notional, tot = L + S;
+  const f = (M.p.funding_k_bps_per_hour / 1e4) * (Number(skew(L, S)) / 1e6);
+  const cap = (pool * BigInt(M.p.max_oi_per_side_bps)) / BPS;
+  const lw = tot ? Number((L * 1000n) / tot) / 10 : 50;
+  $("stats").innerHTML = [
+    ["Long açık pozisyon", usd(L)], ["Short açık pozisyon", usd(S)],
+    ["Funding / saat", f === 0 ? "0%" : `${pct(Math.abs(f), 4)} ${f > 0 ? "long öder" : "short öder"}`],
+    ["Havuz değeri", usd(pool)], ["Yön başına limit", usd(cap)],
+    ["LP token fiyatı", (M.lpSupply ? Number(pool) / Number(M.lpSupply) : 1).toLocaleString("tr-TR", { maximumFractionDigits: 4 }) + " $"],
+    ["Açık pozisyon", String(Object.keys(M.pos).length)], ["Durum", M.paused ? "Durduruldu" : "Aktif"],
+  ].map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v num">${v}</div></div>`).join("") +
+    `<div class="oi"><div class="oibar"><span style="width:${tot ? lw : 0}%;background:var(--long)"></span><span style="width:${tot ? 100 - lw : 0}%;background:var(--short)"></span></div><div class="oilbl"><span class="tag l">Long ${tot ? lw.toFixed(0) : 0}%</span><span class="tag s">Short ${tot ? (100 - lw).toFixed(0) : 0}%</span></div></div>`;
+  $("btnPause").textContent = M.paused ? "Devam ettir" : "Durdur";
+
+  const myLp = M.lp[ME] ?? 0n;
+  $("lpInfo").innerHTML = [["LP token'ım", num(myLp)], ["LP değerim", usd(M.lpSupply ? (myLp * pool) / M.lpSupply : 0n)], ["Havuzdaki payım", M.lpSupply ? pct(Number(myLp) / Number(M.lpSupply)) : "0%"], ["Kasadaki USDC", usd(M.vault)]]
+    .map(([k, v]) => `<div>${k}</div><div>${v}</div>`).join("");
+
+  $("myPos").innerHTML = [0, 1].map((sd) => {
+    const pos = M.pos[ME + ":" + sd]; if (!pos) return "";
+    const hh = p ? health(pos, p) : null;
+    const cells = [
+      ["Teminat", usd(pos.coll)],
+      ["K/Z", hh ? `<span class="${hh.pnl >= 0n ? "pos" : "neg"}">${sUsd(hh.pnl)} (${pct(Number(hh.pnl) / Number(pos.coll))})</span>` : "–"],
+      ["Funding", hh ? sUsd(-hh.funding) : "–"], ["Özsermaye", hh ? usd(hh.equity) : "–"],
+      ["Sağlık", hh ? healthBar(hh.ratio) : "–"], ["Likidasyon fiyatı", price(liqPrice(sd, pos.units, pos.entry, pos.coll))],
+    ];
+    return `<div class="pcard ${sd ? "s" : ""}"><div class="phead"><span class="tag ${sd ? "s" : "l"}">${sd ? "Short" : "Long"}</span><span class="num">${usd(pos.entry)}</span><span class="mute num">${num(pos.units)} GPU-saat @ ${price(pos.entryPrice)}</span></div>
+      <div class="pgrid">${cells.map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${v}</div></div>`).join("")}</div>
+      <div class="pact"><button data-close="${sd}">Kapat</button><input type="number" min="0" placeholder="USDC" id="add${sd}" aria-label="Eklenecek teminat"><button class="ghost" data-add="${sd}">Teminat ekle</button></div></div>`;
+  }).join("") || `<p class="mute">Açık pozisyonun yok. Soldan bir long veya short aç.</p>`;
+
+  $("allPos").innerHTML = Object.entries(M.pos).map(([key, pos]) => {
+    const hh = p ? health(pos, p) : null;
+    return `<tr><td>${esc(pos.owner)}</td><td><span class="tag ${pos.side ? "s" : "l"}">${pos.side ? "Short" : "Long"}</span></td>
+      <td>${hh ? usd(hh.nNow) : "–"}</td><td>${hh ? usd(hh.equity) : "–"}</td><td>${hh ? usd(hh.mm) : "–"}</td><td>${hh ? healthBar(hh.ratio) : "–"}</td>
+      <td><button data-liq="${esc(key)}" ${hh && hh.liq && !stale ? "" : "disabled"}>Likide et</button></td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="mute" style="text-align:left">Açık pozisyon yok.</td></tr>`;
+
+  renderTicket();
+}
+function accrueView() { /* funding shown from the last on-chain accrual, like the real program between cranks */ }
+
+function renderTicket() {
+  $("sideLong").classList.toggle("on", side === 0);
+  $("sideShort").classList.toggle("on", side === 1);
+  const lev = Number($("lev").value);
+  $("levLbl").textContent = lev.toLocaleString("tr-TR", { minimumFractionDigits: 2 }) + "x";
+  const btn = $("btnOpen");
+  btn.className = side ? "short" : "long";
+  btn.textContent = side ? "Short aç" : "Long aç";
+  const p = M.idx.price;
+  let c = 0n; try { c = toE6($("collateral").value || 0); } catch {}
+  if (p && c > 0n) {
+    const notional = (c * BigInt(Math.round(lev * 100))) / 100n, f = fee(notional, M.p.open_fee_bps), net = c - f, units = (notional * U) / p;
+    const lq = liqPrice(side, units, notional, net);
+    $("preview").innerHTML = [["Pozisyon büyüklüğü", usd(notional)], ["GPU-saat", num(units)], ["Açılış ücreti", usd(f)], ["Net teminat", usd(net)], ["Likidasyon fiyatı", `${price(lq)} (${pct(Number(lq - p) / Number(p))})`]]
+      .map(([k, v]) => `<div>${k}</div><div>${v}</div>`).join("");
+  } else $("preview").innerHTML = "";
+  let why = "";
+  if (M.paused) why = "Piyasa durduruldu";
+  else if (M.pos[ME + ":" + side]) why = "Bu yönde zaten açık pozisyonun var (önce kapat)";
+  else if (c > wal(ME)) why = "USDC bakiyen yetersiz";
+  btn.disabled = !!why;
+  $("ticketNote").textContent = why;
+}
+
+// actions
+$("sideLong").onclick = () => { side = 0; renderTicket(); };
+$("sideShort").onclick = () => { side = 1; renderTicket(); };
+$("lev").oninput = renderTicket;
+$("collateral").oninput = renderTicket;
+$("btnOpen").onclick = () => act((r) => `${side ? "Short" : "Long"} açıldı: ${usd(r.notional)} pozisyon, ücret ${usd(r.fee)}`,
+  () => E.open(ME, side, toE6($("collateral").value), Math.round(Number($("lev").value) * 100)));
+$("btnDeposit").onclick = () => act((sh) => `Havuza yatırıldı, ${num(sh)} LP token alındı`, () => E.deposit(ME, toE6($("lpDeposit").value)));
+$("btnWithdrawAll").onclick = () => { $("lpWithdraw").value = (Number(M.lp[ME] ?? 0n) / 1e6).toString(); };
+$("btnWithdraw").onclick = () => act((a) => `Havuzdan ${usd(a)} çekildi`, () => E.withdraw(ME, toE6($("lpWithdraw").value)));
+$("btnCrank").onclick = () => act("Funding güncellendi", () => E.crank());
+$("btnFaucet").onclick = () => act("10.000 test USDC alındı", () => { M.wallets[ME] = wal(ME) + 10000n * U; });
+$("btnWarp").onclick = () => {
+  warp += 3600;
+  // the publisher keeps publishing during that hour, so the price is not stale
+  act("Zaman 1 saat ileri sarıldı (funding birikti)", () => { E.crank(); const r = simTick(); E.updateIndex(r.price, r.disp, r.n); });
+};
+$("btnReset").onclick = () => { boot(); log("", "Simülasyon sıfırlandı"); };
+$("btnPause").onclick = () => act(M.paused ? "Piyasa devam ediyor" : "Piyasa durduruldu", () => { M.paused = !M.paused; });
+$("btnShockUp").onclick = () => { SIM.truth *= 1.08; log("", "Şok: sağlayıcı fiyatları %8 arttı. Endeks yumuşatarak yaklaşacak."); };
+$("btnShockDown").onclick = () => { SIM.truth *= 0.92; log("", "Şok: sağlayıcı fiyatları %8 düştü. Endeks yumuşatarak yaklaşacak."); };
+$("btnPublish").onclick = () => act((r) => `Endeks elle yayınlandı: ${price(toE6($("pubPrice").value))}`, () => {
+  E.updateIndex(toE6($("pubPrice").value), Number($("pubDisp").value) || 0, Number($("pubSrc").value) || 0);
+  SIM.value = Number($("pubPrice").value); SIM.truth = SIM.value;
+});
+$("btnBot").onclick = () => {
+  const n = 1 + Math.floor(Math.random() * 4), who = `Bot ${n}`;
+  M.wallets[who] = wal(who) + 5000n * U;
+  const sd = M.pos[who + ":0"] ? 1 : M.pos[who + ":1"] ? 0 : Math.round(Math.random());
+  const lev = [200, 300, 400, 500][Math.floor(Math.random() * 4)];
+  act((r) => `${who} ${sd ? "short" : "long"} açtı: ${usd(r.notional)} (${lev / 100}x)`, () => E.open(who, sd, BigInt(50 + Math.floor(Math.random() * 400)) * U, lev));
+};
+document.addEventListener("click", (ev) => {
+  const el = ev.target; if (!(el instanceof HTMLElement)) return;
+  if (el.dataset.close !== undefined) {
+    const sd = Number(el.dataset.close);
+    act((r) => `${sd ? "Short" : "Long"} kapatıldı: K/Z ${sUsd(r.pnl)}, funding ${sUsd(-r.funding)}, ücret ${usd(r.cf)}, ödenen ${usd(r.pay)}`, () => E.close(ME, sd));
+  } else if (el.dataset.add !== undefined) {
+    const sd = Number(el.dataset.add);
+    act("Teminat eklendi", () => E.addColl(ME, sd, toE6($("add" + sd).value)));
+  } else if (el.dataset.liq) {
+    const key = el.dataset.liq;
+    act((r) => `${key.split(":")[0]} likide edildi, ödülün ${usd(r.reward)}`, () => E.liquidate(ME, key));
+  } else if (el.dataset.step) {
+    $("pubPrice").value = ((Number(M.idx.price) / 1e6) * (1 + Number(el.dataset.step))).toFixed(4);
+  }
+});
+
+let timer;
+function boot() {
+  warp = 0; fresh();
+  SIM.truth = 2.1; SIM.value = undefined;
+  for (let i = 0; i < 25; i++) { const r = simTick(); M.idx = { price: r.price, disp: r.disp, n: r.n, ts: now() }; M.hist.push(Number(r.price) / 1e6); }
+  // opens mid-use: an LP has funded the pool and two bots hold positions
+  M.wallets["LP Bot"] = 50000n * U; E.deposit("LP Bot", 50000n * U);
+  M.wallets[ME] = 10000n * U;
+  M.wallets["Bot 1"] = 5000n * U; E.open("Bot 1", 0, 300n * U, 400);
+  M.wallets["Bot 2"] = 5000n * U; E.open("Bot 2", 1, 120n * U, 500);
+  $("pubPrice").value = (Number(M.idx.price) / 1e6).toFixed(4);
+  $("log").innerHTML = "";
+  log("", "Simülasyon hazır: havuzda 50.000 USDC, iki bot pozisyonu var, cüzdanında 10.000 test USDC.");
+  clearInterval(timer);
+  timer = setInterval(() => {
+    if ($("auto").checked) {
+      const r = simTick();
+      try { E.updateIndex(r.price, r.disp, r.n); if (r.dropped) log("", `Endeks: ${r.dropped} hatalı teklif aykırı değer filtresiyle atıldı`); }
+      catch (e) { log("err", `Endeks yayını reddedildi: ${e.message}`); }
+    }
+    render();
+  }, 3000);
+  render();
+}
+boot();
+}
+</script>
+</body>
+</html>
